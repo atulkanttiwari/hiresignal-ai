@@ -1,7 +1,8 @@
 # Bronze -> Silver (HTML cleanup, dedup, senior & non-tech role filter)
 import re
 from datetime import datetime, timedelta, timezone
-from typing import List, Optional, Set
+from typing import List, Optional, Set, Tuple
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import dateparser
 from bs4 import BeautifulSoup
@@ -18,6 +19,27 @@ SENIOR_TITLE_PATTERN = re.compile(
     r"\b(senior|staff|principal|lead|manager|director|vp|head of|architect|distinguished|iii|iv|v)\b|\bsr\.?(?=\s|$)",
     re.IGNORECASE,
 )
+
+EXPIRED_DESC_PATTERN = re.compile(
+    r"\b(no longer accepting applications|position has been filled|job has expired|applications are closed|this job is no longer available)\b",
+    re.IGNORECASE,
+)
+
+# Tracking params to strip while preserving real job IDs (e.g., Indeed's ?jk=...)
+TRACKING_QUERY_PARAMS = {
+    "trk",
+    "refid",
+    "trackingid",
+    "src",
+    "sid",
+    "from",
+    "vjs",
+    "xpse",
+    "position",
+    "pagenum",
+    "ebp",
+    "recommendedflavor",
+}
 
 # Seed list of canonical company names for Entity Resolution
 CANONICAL_COMPANIES = [
@@ -89,6 +111,30 @@ class CleanJob(BaseModel):
     collected_at: datetime
 
 
+def normalize_url(url: str) -> str:
+    """Strips tracking query params, fragments, and trailing slashes without breaking job IDs."""
+    parts = urlsplit(url.strip())
+    clean_query = [
+        (k, v)
+        for k, v in parse_qsl(parts.query, keep_blank_values=False)
+        if not k.lower().startswith("utm_") and k.lower() not in TRACKING_QUERY_PARAMS
+    ]
+    return urlunsplit((
+        parts.scheme.lower(),
+        parts.netloc.lower(),
+        parts.path.rstrip("/"),
+        urlencode(sorted(clean_query)),
+        "",
+    ))
+
+
+def make_fingerprint(company: str, title: str) -> Tuple[str, str]:
+    """Creates a normalized (company, title) key to catch cross-board & multi-city reposts."""
+    norm_company = re.sub(r"[^a-z0-9]+", " ", company.lower()).strip()
+    norm_title = re.sub(r"[^a-z0-9]+", " ", title.lower()).strip()
+    return (norm_company, norm_title)
+
+
 def strip_html(raw_html: str) -> str:
     """Removes HTML tags and extra whitespace to save LLM tokens."""
     if not raw_html:
@@ -103,7 +149,12 @@ def parse_posted_date(raw_date: Optional[str]) -> Optional[datetime]:
         return None
     parsed = dateparser.parse(
         raw_date,
-        settings={"RETURN_AS_TIMEZONE_AWARE": True, "TIMEZONE": "UTC"},
+        settings={
+            "RETURN_AS_TIMEZONE_AWARE": True,
+            "TIMEZONE": "UTC",
+            "TO_TIMEZONE": "UTC",
+            "PREFER_DATES_FROM": "past",
+        },
     )
     return parsed
 
@@ -134,16 +185,19 @@ def clean_jobs(
 ) -> List[CleanJob]:
     """Filters duplicates, irrelevant roles, and stale jobs; cleans text & names."""
     max_hours = max_age_hours or get_settings().MAX_JOB_AGE_HOURS
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=max_hours)
+    now = datetime.now(timezone.utc)
+    cutoff = now - timedelta(hours=max_hours)
 
+    normalized_existing = {normalize_url(u) for u in existing_urls}
+    seen_urls: Set[str] = set()
+    seen_fingerprints: Set[Tuple[str, str]] = set()
     cleaned_list: List[CleanJob] = []
-    seen_in_batch: Set[str] = set()
 
     for job in raw_jobs:
-        url_str = str(job.url)
+        norm_url = normalize_url(str(job.url))
 
         # 1. Skip already-saved URLs or duplicates within this run
-        if url_str in existing_urls or url_str in seen_in_batch:
+        if norm_url in normalized_existing or norm_url in seen_urls:
             continue
 
         # 2. Drop Senior/Staff/Manager listings
@@ -154,19 +208,28 @@ def clean_jobs(
         if not is_relevant_title(job.title):
             continue
 
-        # 4. Parse date & enforce freshness window
+        # 4. Parse date, reject bad future parses, and enforce freshness window
         posted_at = parse_posted_date(job.posted_at_raw)
-        if not posted_at or posted_at < cutoff:
+        if not posted_at or posted_at < cutoff or posted_at > now + timedelta(days=1):
             continue
 
-        # 5. Strip HTML & resolve canonical company name
+        # 5. Strip HTML, drop blank/429 descriptions and explicitly expired postings
         clean_desc = strip_html(job.description)
-        canonical_company = resolve_company(job.company_raw)
+        if len(clean_desc) < 50 or EXPIRED_DESC_PATTERN.search(clean_desc):
+            continue
 
-        seen_in_batch.add(url_str)
+        # 6. Resolve company & deduplicate cross-board / multi-city reposts
+        canonical_company = resolve_company(job.company_raw)
+        fingerprint = make_fingerprint(canonical_company, job.title)
+        if fingerprint in seen_fingerprints:
+            continue
+
+        seen_urls.add(norm_url)
+        seen_fingerprints.add(fingerprint)
+
         cleaned_list.append(
             CleanJob(
-                url=url_str,
+                url=norm_url,
                 source=job.source,
                 title=job.title.strip(),
                 company_canonical=canonical_company,
