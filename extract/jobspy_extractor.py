@@ -1,4 +1,5 @@
-# Scrapes Naukri, Indeed, LinkedIn (with tenacity retries & delays)
+# Scrapes LinkedIn, Naukri, Indeed, and Glassdoor (with delays & per-site logging)
+import time
 from typing import List
 
 import pandas as pd
@@ -11,7 +12,7 @@ from utils.logger import get_logger
 logger = get_logger(__name__)
 
 # Easy to edit anytime
-SITE_NAMES = ["naukri", "linkedin"]
+SITE_NAMES = ["linkedin", "naukri", "indeed", "glassdoor"]
 SEARCH_TERMS = [
     "AI Engineer fresher",
     "Data Analyst fresher",
@@ -34,7 +35,7 @@ class JobSpyExtractor:
         sites: List[str] = SITE_NAMES,
         search_terms: List[str] = SEARCH_TERMS,
         location: str = DEFAULT_LOCATION,
-        results_per_term: int = 15,
+        results_per_term: int = 12,
     ):
         self.sites = sites
         self.search_terms = search_terms
@@ -46,7 +47,7 @@ class JobSpyExtractor:
         hours_old = get_settings().MAX_JOB_AGE_HOURS
         all_jobs: List[RawJob] = []
 
-        for term in self.search_terms:
+        for idx, term in enumerate(self.search_terms):
             try:
                 logger.info(f"JobSpy searching '{term}' in {self.location}...")
                 df = scrape_jobs(
@@ -56,10 +57,15 @@ class JobSpyExtractor:
                     results_wanted=self.results_per_term,
                     hours_old=hours_old,
                     country_indeed="India",
+                    linkedin_fetch_description=True,
                 )
 
                 if df is None or df.empty:
+                    logger.info(f"JobSpy ['{term}']: fetched 0 rows")
                     continue
+
+                site_counts = df["site"].value_counts().to_dict() if "site" in df.columns else {}
+                logger.info(f"JobSpy ['{term}']: fetched {len(df)} rows | breakdown={site_counts}")
 
                 for _, row in df.iterrows():
                     job_url = _safe_str(row.get("job_url"))
@@ -87,10 +93,12 @@ class JobSpyExtractor:
                         )
                     )
 
-                logger.info(f"JobSpy ['{term}']: fetched {len(df)} rows")
-
             except Exception as e:
                 logger.warning(f"JobSpy failed for term '{term}': {e}")
+
+            # Small pause between queries to avoid LinkedIn 429 rate limits
+            if idx < len(self.search_terms) - 1:
+                time.sleep(3)
 
         logger.info(f"Total JobSpy jobs extracted: {len(all_jobs)}")
         return all_jobs

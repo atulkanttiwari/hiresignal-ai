@@ -14,20 +14,25 @@ logger = get_logger(__name__)
 
 MAX_DESC_CHARS = 4000
 
-SYSTEM_PROMPT = """You are a strict technical recruiter evaluating a 2026 fresher's resume against a job description.
+SYSTEM_PROMPT = """You are a strict technical recruiter evaluating a 2026 fresher (0 years full-time experience) against a job description.
 
 Return ONLY a valid JSON object with these exact keys:
 - "match_score": integer from 0 to 100
 - "role_family": short category string (e.g., "AI/ML", "Data Science", "Data Analyst", "Software Engineering", "QA/Test")
 - "matching_skills": list of up to 5 concrete technical skills from the resume that match the job
 - "missing_skills": list of up to 5 concrete technical skills missing from the resume
-- "is_fresher_friendly": boolean (true if minimum required experience is 0-1 years—including "0-2 years", fresher, graduate trainee, early career, or entry-level; false if minimum 2+ years is required)
-- "reasoning": 1-2 concise sentences explaining the score
+- "is_fresher_friendly": boolean
+- "reasoning": 1-2 concise sentences explaining the score and stating the required experience found in the JD
 
-Strict Evaluation Rules:
-1. Scam / Trap Filter: If the posting looks like an unpaid internship, paid training-cum-placement program, or third-party consultancy trap, cap "match_score" at 10 and mention it in "reasoning".
-2. Location & Visa: The candidate is based in India and requires visa sponsorship for US/EU roles. Keep India, globally remote, and visa-sponsored US/EU roles eligible; only cap "match_score" at 20 if the posting explicitly states no visa sponsorship or requires existing US/EU work authorization.
-3. Experience Level: The candidate is a 2026 graduate with 0 years of full-time corporate experience. If the role strictly requires a minimum of 2+ years of experience, set "is_fresher_friendly" to false and cap "match_score" at 40.
+STRICT EVALUATION ORDER (check Step 1 BEFORE scoring skills):
+1. Experience Gate (CRITICAL):
+   - Scan the title and full description for required years of experience (e.g., "2+ years", "3-8 years", "2-5 yrs", "minimum 2 years", "Senior", "Lead", "Staff", "Principal", "Manager", "Architect").
+   - Set "is_fresher_friendly" to TRUE ONLY IF the JD explicitly allows 0-1 years (e.g., "fresher", "0-1 years", "0-2 years", "new grad", "graduate trainee", "entry-level") OR does not require 2+ years.
+   - If the JD requires 2+ years (e.g., "2-4 years", "3-8 years", "3+ yrs") OR has a Senior/Lead/Staff/Manager title, you MUST set "is_fresher_friendly" to FALSE and cap "match_score" at 40—even if the technical skills are a 100% match.
+2. Scam / Trap Filter:
+   - If the posting looks like an unpaid internship, paid training-cum-placement program, or third-party consultancy trap, set "is_fresher_friendly" to false, cap "match_score" at 10, and mention it in "reasoning".
+3. Location & Visa:
+   - The candidate is based in India and requires visa sponsorship for US/EU roles. Keep India, globally remote, and visa-sponsored US/EU roles eligible; only cap "match_score" at 20 if the posting explicitly states no visa sponsorship or requires existing US/EU work authorization.
 """
 
 
@@ -108,6 +113,10 @@ class LLMMatcher:
                 raw_json = response.choices[0].message.content
                 data = json.loads(raw_json)
                 result = LLMMatchResult(**data)
+
+                # Hard Python guardrail: never let non-fresher roles score above 40
+                if not result.is_fresher_friendly and result.match_score > 40:
+                    result.match_score = 40
 
                 logger.info(
                     f"[{provider['name']}] Scored '{job.title}' @ {job.company_canonical}: {result.match_score}/100"

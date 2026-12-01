@@ -1,4 +1,4 @@
-# Queries Workday, Greenhouse, Lever via Serper API + JD parser
+# Queries Greenhouse and Lever public JSON APIs concurrently
 import asyncio
 from datetime import datetime, timezone
 from typing import Dict, List
@@ -141,4 +141,4 @@ class ATSExtractor:
                 logger.error(f"Extractor task raised exception: {res}")
 
         logger.info(f"Total ATS jobs extracted: {len(all_jobs)}")
-        return all_jobs
+        return all
