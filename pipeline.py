@@ -29,7 +29,7 @@ def load_resume() -> str:
     return text
 
 
-def run_pipeline(max_llm_jobs: int = 80) -> None:
+def run_pipeline(max_llm_jobs: int = 30) -> None:
     """Runs the full End-to-End ETL Job Intelligence Pipeline."""
     job_source = os.getenv("JOB_SOURCE", "all").strip().lower()
     logger.info(f"=== Starting Job Intelligence Pipeline (source={job_source}) ===")
@@ -40,15 +40,17 @@ def run_pipeline(max_llm_jobs: int = 80) -> None:
     existing_urls = db.get_existing_urls()
     logger.info(f"Loaded {len(existing_urls)} existing URLs from database")
 
-    # 2. Extract: Verified Direct ATS APIs and/or Job Boards (LinkedIn, Naukri)
+    # 2. Extract: Verified Direct ATS APIs and/or Job Boards
     ats_jobs = []
     jobspy_jobs = []
 
     if job_source in ("all", "ats"):
-        ats_jobs = asyncio.run(ATSExtractor().fetch_all())
+        fetched_ats = asyncio.run(ATSExtractor().fetch_all())
+        ats_jobs = fetched_ats if isinstance(fetched_ats, list) else []
 
     if job_source in ("all", "jobspy"):
-        jobspy_jobs = JobSpyExtractor().fetch_all()
+        fetched_jobspy = JobSpyExtractor().fetch_all()
+        jobspy_jobs = fetched_jobspy if isinstance(fetched_jobspy, list) else []
 
     raw_jobs = ats_jobs + jobspy_jobs  # Prioritize verified direct ATS jobs first
     logger.info(f"Total raw jobs extracted: {len(raw_jobs)}")

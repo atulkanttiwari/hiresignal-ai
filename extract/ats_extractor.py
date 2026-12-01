@@ -16,13 +16,11 @@ GREENHOUSE_BOARDS: Dict[str, str] = {
     "anthropic": "Anthropic",
     "scaleai": "Scale AI",
     "databricks": "Databricks",
-    "razorpay": "Razorpay",
 }
 
 LEVER_BOARDS: Dict[str, str] = {
     "meesho": "Meesho",
     "palantir": "Palantir",
-    "mistral": "Mistral AI",
 }
 
 
@@ -141,4 +139,4 @@ class ATSExtractor:
                 logger.error(f"Extractor task raised exception: {res}")
 
         logger.info(f"Total ATS jobs extracted: {len(all_jobs)}")
-        return all
+        return all_jobs
