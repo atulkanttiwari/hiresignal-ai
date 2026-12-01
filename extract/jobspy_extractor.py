@@ -12,7 +12,7 @@ from utils.logger import get_logger
 logger = get_logger(__name__)
 
 # Easy to edit anytime
-SITE_NAMES = ["linkedin", "naukri", "indeed", "glassdoor"]
+SITE_NAMES = ["linkedin", "naukri", "indeed"]
 SEARCH_TERMS = [
     "AI Engineer fresher",
     "Data Analyst fresher",
@@ -35,7 +35,7 @@ class JobSpyExtractor:
         sites: List[str] = SITE_NAMES,
         search_terms: List[str] = SEARCH_TERMS,
         location: str = DEFAULT_LOCATION,
-        results_per_term: int = 12,
+        results_per_term: int = 8,
     ):
         self.sites = sites
         self.search_terms = search_terms
@@ -98,7 +98,7 @@ class JobSpyExtractor:
 
             # Small pause between queries to avoid LinkedIn 429 rate limits
             if idx < len(self.search_terms) - 1:
-                time.sleep(3)
+                time.sleep(10)
 
         logger.info(f"Total JobSpy jobs extracted: {len(all_jobs)}")
         return all_jobs
